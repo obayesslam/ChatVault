@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ChatVault</string>
+    <string name="accessibility_service_label">حفظ المحادثات المباشر - ChatVault</string>
+    <string name="accessibility_service_description">يقرأ الرسائل الظاهرة على الشاشة فقط عندما تضغط على زر الحفظ في الفقاعة العائمة. كل شيء يُحفظ محلياً على جهازك بدون إنترنت.</string>
+
+    <!-- Privacy badge -->
+    <string name="privacy_badge">محلي 100% · بدون إنترنت · خاص</string>
+    <string name="privacy_description">لا يطلب تطبيق ChatVault صلاحية الإنترنت إطلاقاً. تُحفظ جميع المحادثات في قاعدة بيانات محلية على جهازك فقط.</string>
+
+    <!-- Home screen -->
+    <string name="home_title">المحادثات المحفوظة</string>
+    <string name="search_sessions_hint">ابحث في جميع المحادثات…</string>
+    <string name="empty_sessions_title">لا توجد محادثات محفوظة بعد</string>
+    <string name="empty_sessions_subtitle">أظهر الفقاعة العائمة، افتح أي تطبيق محادثة، واضغط على حفظ لتسجيل المحادثة مباشرة.</string>
+    <string name="message_count_format">%1$d رسالة</string>
+    <string name="start_bubble">إظهار الفقاعة</string>
+    <string name="stop_bubble">إخفاء الفقاعة</string>
+    <string name="setup_button">الإعداد والصلاحيات</string>
+
+    <!-- Session screen -->
+    <string name="search_messages_hint">ابحث داخل هذه المحادثة…</string>
+    <string name="export_txt">تصدير .TXT</string>
+    <string name="export_md">تصدير .MD</string>
+    <string name="rename_session">إعادة تسمية</string>
+    <string name="rename_session_title">إعادة تسمية الجلسة</string>
+    <string name="rename_hint">عنوان الجلسة</string>
+    <string name="delete_session">حذف</string>
+    <string name="delete_confirm_title">هل تريد حذف هذه الجلسة؟</string>
+    <string name="delete_confirm_body">سيتم حذف جميع الرسائل المحفوظة (%1$d) نهائياً من جهازك.</string>
+    <string name="cancel">إلغاء</string>
+    <string name="save">حفظ</string>
+    <string name="delete">حذف</string>
+    <string name="no_messages_yet">لم يتم التقاط أي رسائل في هذه الجلسة.</string>
+    <string name="share_chooser_title">مشاركة نص المحادثة</string>
+    <string name="paused_other_app">متوقف مؤقتاً: تم الانتقال من %1$s</string>
+
+    <!-- Setup screen -->
+    <string name="setup_title">الإعداد والصلاحيات</string>
+    <string name="setup_subtitle">امنح هذه الصلاحيات ليتمكن ChatVault من إظهار الفقاعة العائمة وحفظ المحادثات عندما تضغط على حفظ.</string>
+    <string name="perm_overlay_title">العرض فوق التطبيقات الأخرى</string>
+    <string name="perm_overlay_desc">يسمح بإظهار فقاعة صغيرة قابلة للسحب فوق تطبيقات المحادثة. افتح الإعدادات ← السماح بالعرض فوق التطبيقات الأخرى.</string>
+    <string name="perm_accessibility_title">خدمة إمكانية الوصول</string>
+    <string name="perm_accessibility_desc">تسمح بقراءة النص الظاهر على الشاشة فقط أثناء جلسة الحفظ. افتح الإعدادات ← التطبيقات المثبتة ← ChatVault ← تفعيل.</string>
+    <string name="perm_notifications_title">الإشعارات</string>
+    <string name="perm_notifications_desc">تُظهر إشعاراً دائماً مع زر إيقاف أثناء تسجيل أي جلسة حفظ.</string>
+    <string name="status_granted">مفعّل</string>
+    <string name="status_missing">غير مفعّل</string>
+    <string name="grant_permission">فتح الإعدادات</string>
+    <string name="all_set_title">كل شيء جاهز!</string>
+    <string name="all_set_subtitle">أظهر الفقاعة العائمة وافتح أي تطبيق محادثة لبدء الحفظ.</string>
+
+    <!-- Floating bubble & Notification -->
+    <string name="bubble_save">حفظ</string>
+    <string name="bubble_close">إغلاق</string>
+    <string name="bubble_stop">إيقاف</string>
+    <string name="notif_channel_bubble_name">فقاعة وحفظ ChatVault</string>
+    <string name="notif_channel_bubble_desc">إشعار دائم أثناء عمل الفقاعة العائمة أو جلسة الحفظ المباشرة.</string>
+    <string name="notif_bubble_active_title">فقاعة ChatVault جاهزة</string>
+    <string name="notif_bubble_active_text">اضغط على الفقاعة العائمة داخل أي تطبيق محادثة لبدء الحفظ.</string>
+    <string name="notif_capturing_title">جاري الحفظ… (%1$d رسالة)</string>
+    <string name="notif_capturing_text">جاري الالتقاط من %1$s. اضغط إيقاف للإنهاء والحفظ.</string>
+    <string name="notif_action_stop">إيقاف</string>
+    <string name="notif_action_hide">إخفاء الفقاعة</string>
+</resources>

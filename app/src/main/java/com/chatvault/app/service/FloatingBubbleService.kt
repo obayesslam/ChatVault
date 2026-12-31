@@ -1,0 +1,420 @@
+package com.chatvault.app.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.IBinder
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import com.chatvault.app.MainActivity
+import com.chatvault.app.R
+import com.chatvault.app.util.PermissionUtils
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+/**
+ * Foreground service rendering the calm, palette-matched floating capture bubble.
+ * - Idle: deep green (#2F5D50) circular bubble with subtle shadow.
+ * - Expanded: smooth scale/alpha reveal of Save and Close chips.
+ * - Recording: muted red (#B5443C) with live captured message count.
+ */
+class FloatingBubbleService : Service() {
+
+    private lateinit var windowManager: WindowManager
+    private lateinit var layoutParams: WindowManager.LayoutParams
+    private var rootContainer: LinearLayout? = null
+    private var mainBubbleView: TextView? = null
+    private var saveButtonView: TextView? = null
+    private var closeButtonView: TextView? = null
+
+    private var isExpanded = false
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        createNotificationChannel()
+        startForeground(NOTIFICATION_ID, buildNotification(isCapturing = false, count = 0, appName = ""))
+        setupBubbleView()
+        CaptureState.setBubbleVisible(true)
+        observeCaptureState()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP_CAPTURE -> ChatCaptureAccessibilityService.instance?.endCaptureSession()
+            ACTION_HIDE_BUBBLE -> {
+                ChatCaptureAccessibilityService.instance?.endCaptureSession()
+                stopSelf()
+            }
+        }
+        return START_STICKY
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        snapToNearestEdge()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        CaptureState.setBubbleVisible(false)
+        rootContainer?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: IllegalArgumentException) {
+            }
+        }
+        rootContainer = null
+        serviceScope.cancel()
+    }
+
+    private fun observeCaptureState() {
+        serviceScope.launch {
+            combine(
+                CaptureState.isCapturing,
+                CaptureState.messageCount,
+                CaptureState.targetAppName
+            ) { capturing, count, appName ->
+                Triple(capturing, count, appName)
+            }
+                .distinctUntilChanged()
+                .collect { (capturing, count, appName) ->
+                    updateBubbleAppearance(capturing, count)
+                    val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                    nm.notify(NOTIFICATION_ID, buildNotification(capturing, count, appName))
+                }
+        }
+    }
+
+    private fun setupBubbleView() {
+        val density = resources.displayMetrics.density
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        layoutParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (16 * density).toInt()
+            y = (220 * density).toInt()
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val sizePx = (52 * density).toInt()
+        val bubble = TextView(this).apply {
+            text = "CV"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            gravity = Gravity.CENTER
+            background = circleDrawable(COLOR_PRIMARY_GREEN)
+            elevation = 6f * density
+            layoutParams = LinearLayout.LayoutParams(sizePx, sizePx)
+        }
+
+        val saveBtn = createActionChip(
+            label = "▶ ${getString(R.string.bubble_save)}",
+            bgColor = COLOR_RECORD_RED
+        ).apply {
+            visibility = View.GONE
+            alpha = 0f
+            setOnClickListener { onSaveClicked() }
+        }
+
+        val closeBtn = createActionChip(
+            label = "✕ ${getString(R.string.bubble_close)}",
+            bgColor = COLOR_CLOSE_INK
+        ).apply {
+            visibility = View.GONE
+            alpha = 0f
+            setOnClickListener {
+                setExpanded(false)
+                stopSelf()
+            }
+        }
+
+        container.addView(bubble)
+        container.addView(saveBtn)
+        container.addView(closeBtn)
+
+        attachDragAndTapListener(bubble)
+
+        rootContainer = container
+        mainBubbleView = bubble
+        saveButtonView = saveBtn
+        closeButtonView = closeBtn
+
+        windowManager.addView(container, layoutParams)
+    }
+
+    private fun createActionChip(label: String, bgColor: Int): TextView {
+        val density = resources.displayMetrics.density
+        val padH = (12 * density).toInt()
+        val padV = (8 * density).toInt()
+        return TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(padH, padV, padH, padV)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 24f * density
+                setColor(bgColor)
+            }
+            elevation = 4f * density
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = (8 * density).toInt()
+            }
+        }
+    }
+
+    private fun circleDrawable(color: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color)
+        }
+    }
+
+    private fun attachDragAndTapListener(view: View) {
+        var initialX = 0
+        var initialY = 0
+        var touchX = 0f
+        var touchY = 0f
+        var moved = false
+
+        view.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    initialX = layoutParams.x
+                    initialY = layoutParams.y
+                    touchX = event.rawX
+                    touchY = event.rawY
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - touchX).toInt()
+                    val dy = (event.rawY - touchY).toInt()
+                    if (abs(dx) > 10 || abs(dy) > 10) moved = true
+                    layoutParams.x = initialX + dx
+                    layoutParams.y = initialY + dy
+                    rootContainer?.let { windowManager.updateViewLayout(it, layoutParams) }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved) {
+                        onBubbleTapped()
+                    } else {
+                        snapToNearestEdge()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun snapToNearestEdge() {
+        val container = rootContainer ?: return
+        val screenWidth = resources.displayMetrics.widthPixels
+        val screenHeight = resources.displayMetrics.heightPixels
+        val density = resources.displayMetrics.density
+        val margin = (12 * density).toInt()
+
+        layoutParams.x = if (layoutParams.x < screenWidth / 2) {
+            margin
+        } else {
+            (screenWidth - container.width - margin).coerceAtLeast(margin)
+        }
+        layoutParams.y = layoutParams.y.coerceIn(
+            margin,
+            (screenHeight - container.height - margin).coerceAtLeast(margin)
+        )
+        try {
+            windowManager.updateViewLayout(container, layoutParams)
+        } catch (_: IllegalArgumentException) {
+        }
+    }
+
+    private fun onBubbleTapped() {
+        if (CaptureState.isCapturing.value) {
+            ChatCaptureAccessibilityService.instance?.endCaptureSession()
+            setExpanded(false)
+        } else {
+            setExpanded(!isExpanded)
+        }
+    }
+
+    private fun onSaveClicked() {
+        setExpanded(false)
+        if (!PermissionUtils.isAccessibilityEnabled(this)) {
+            Toast.makeText(this, getString(R.string.perm_accessibility_title), Toast.LENGTH_LONG).show()
+            PermissionUtils.openAccessibilitySettings(this)
+            return
+        }
+        val service = ChatCaptureAccessibilityService.instance
+        if (service == null) {
+            Toast.makeText(this, getString(R.string.perm_accessibility_desc), Toast.LENGTH_LONG).show()
+            PermissionUtils.openAccessibilitySettings(this)
+            return
+        }
+        service.beginCaptureSession { started ->
+            if (!started) {
+                serviceScope.launch {
+                    Toast.makeText(
+                        this@FloatingBubbleService,
+                        "Open a chat app first, then tap Save.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun setExpanded(expand: Boolean) {
+        isExpanded = expand
+        val chips = listOfNotNull(saveButtonView, closeButtonView)
+        if (expand) {
+            chips.forEach { chip ->
+                chip.visibility = View.VISIBLE
+                chip.animate().alpha(1f).setDuration(150).start()
+            }
+        } else {
+            chips.forEach { chip ->
+                chip.animate().alpha(0f).setDuration(120).withEndAction {
+                    if (!isExpanded) chip.visibility = View.GONE
+                }.start()
+            }
+        }
+    }
+
+    private fun updateBubbleAppearance(isCapturing: Boolean, count: Int) {
+        val bubble = mainBubbleView ?: return
+        if (isCapturing) {
+            setExpanded(false)
+            bubble.background = circleDrawable(COLOR_RECORD_RED)
+            bubble.text = count.toString()
+        } else {
+            bubble.background = circleDrawable(COLOR_PRIMARY_GREEN)
+            bubble.text = "CV"
+        }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.notif_channel_bubble_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = getString(R.string.notif_channel_bubble_desc)
+            }
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(isCapturing: Boolean, count: Int, appName: String): Notification {
+        val openAppIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentIntent(openAppIntent)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+
+        if (isCapturing) {
+            val stopIntent = PendingIntent.getService(
+                this,
+                1,
+                Intent(this, FloatingBubbleService::class.java).apply { action = ACTION_STOP_CAPTURE },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            builder
+                .setContentTitle(getString(R.string.notif_capturing_title, count))
+                .setContentText(getString(R.string.notif_capturing_text, appName.ifBlank { "chat" }))
+                .addAction(0, getString(R.string.notif_action_stop), stopIntent)
+        } else {
+            val hideIntent = PendingIntent.getService(
+                this,
+                2,
+                Intent(this, FloatingBubbleService::class.java).apply { action = ACTION_HIDE_BUBBLE },
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            builder
+                .setContentTitle(getString(R.string.notif_bubble_active_title))
+                .setContentText(getString(R.string.notif_bubble_active_text))
+                .addAction(0, getString(R.string.notif_action_hide), hideIntent)
+        }
+
+        return builder.build()
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "chatvault_bubble_channel"
+        private const val NOTIFICATION_ID = 1001
+        private const val ACTION_STOP_CAPTURE = "com.chatvault.app.ACTION_STOP_CAPTURE"
+        private const val ACTION_HIDE_BUBBLE = "com.chatvault.app.ACTION_HIDE_BUBBLE"
+
+        private val COLOR_PRIMARY_GREEN = Color.parseColor("#2F5D50")
+        private val COLOR_RECORD_RED = Color.parseColor("#B5443C")
+        private val COLOR_CLOSE_INK = Color.parseColor("#3D3931")
+
+        fun start(context: Context) {
+            val intent = Intent(context, FloatingBubbleService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, FloatingBubbleService::class.java))
+        }
+    }
+}

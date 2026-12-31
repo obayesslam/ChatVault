@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ChatVault</string>
+    <string name="accessibility_service_label">ChatVault Live Capture</string>
+    <string name="accessibility_service_description">Reads visible chat messages ONLY while you explicitly tap Save on the floating bubble. Everything stays on your device — no internet access.</string>
+
+    <!-- Privacy badge -->
+    <string name="privacy_badge">100% Local · No Internet · Private</string>
+    <string name="privacy_description">ChatVault has zero internet permission. All captured conversations are stored exclusively in a local database on your device.</string>
+
+    <!-- Home screen -->
+    <string name="home_title">Saved Chats</string>
+    <string name="search_sessions_hint">Search all saved chats…</string>
+    <string name="empty_sessions_title">No saved chats yet</string>
+    <string name="empty_sessions_subtitle">Show the floating bubble, open any chat app, and tap Save to archive a conversation live.</string>
+    <string name="message_count_format">%1$d messages</string>
+    <string name="start_bubble">Show Bubble</string>
+    <string name="stop_bubble">Hide Bubble</string>
+    <string name="setup_button">Setup &amp; Permissions</string>
+
+    <!-- Session screen -->
+    <string name="search_messages_hint">Search in this chat…</string>
+    <string name="export_txt">Export .TXT</string>
+    <string name="export_md">Export .MD</string>
+    <string name="rename_session">Rename</string>
+    <string name="rename_session_title">Rename Session</string>
+    <string name="rename_hint">Session title</string>
+    <string name="delete_session">Delete</string>
+    <string name="delete_confirm_title">Delete this session?</string>
+    <string name="delete_confirm_body">This will permanently remove all %1$d saved messages from this device.</string>
+    <string name="cancel">Cancel</string>
+    <string name="save">Save</string>
+    <string name="delete">Delete</string>
+    <string name="no_messages_yet">No messages captured in this session.</string>
+    <string name="share_chooser_title">Share chat transcript</string>
+    <string name="paused_other_app">Paused: switched away from %1$s</string>
+
+    <!-- Setup screen -->
+    <string name="setup_title">Setup &amp; Permissions</string>
+    <string name="setup_subtitle">Grant these permissions so ChatVault can show its floating bubble and capture chats when you tap Save.</string>
+    <string name="perm_overlay_title">Display over other apps</string>
+    <string name="perm_overlay_desc">Lets ChatVault show a small draggable bubble on top of your chat apps. Tap Settings → Allow display over other apps.</string>
+    <string name="perm_accessibility_title">Accessibility service</string>
+    <string name="perm_accessibility_desc">Lets ChatVault read visible text ONLY while a capture session is active. Tap Settings → Installed apps / Downloaded services → ChatVault Live Capture → Turn on.</string>
+    <string name="perm_notifications_title">Notifications</string>
+    <string name="perm_notifications_desc">Shows a persistent notification with a Stop button whenever a capture session is active.</string>
+    <string name="status_granted">Granted</string>
+    <string name="status_missing">Not granted</string>
+    <string name="grant_permission">Open Settings</string>
+    <string name="all_set_title">You are all set!</string>
+    <string name="all_set_subtitle">Show the floating bubble and open any chat app to start saving.</string>
+
+    <!-- Floating bubble & Notification -->
+    <string name="bubble_save">Save</string>
+    <string name="bubble_close">Close</string>
+    <string name="bubble_stop">Stop</string>
+    <string name="notif_channel_bubble_name">ChatVault Bubble &amp; Capture</string>
+    <string name="notif_channel_bubble_desc">Persistent notification while the floating bubble or a live capture session is active.</string>
+    <string name="notif_bubble_active_title">ChatVault bubble ready</string>
+    <string name="notif_bubble_active_text">Tap the floating bubble in any chat app to start saving.</string>
+    <string name="notif_capturing_title">Saving chat… (%1$d messages)</string>
+    <string name="notif_capturing_text">Capturing from %1$s. Tap Stop to finish and save.</string>
+    <string name="notif_action_stop">Stop</string>
+    <string name="notif_action_hide">Hide Bubble</string>
+</resources>

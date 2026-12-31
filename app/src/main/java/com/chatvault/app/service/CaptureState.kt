@@ -1,0 +1,62 @@
+package com.chatvault.app.service
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Shared in-process state bridging [FloatingBubbleService],
+ * [ChatCaptureAccessibilityService], and the Compose UI.
+ */
+object CaptureState {
+    private val _isBubbleVisible = MutableStateFlow(false)
+    val isBubbleVisible: StateFlow<Boolean> = _isBubbleVisible.asStateFlow()
+
+    private val _isCapturing = MutableStateFlow(false)
+    val isCapturing: StateFlow<Boolean> = _isCapturing.asStateFlow()
+
+    private val _activeSessionId = MutableStateFlow<Long?>(null)
+    val activeSessionId: StateFlow<Long?> = _activeSessionId.asStateFlow()
+
+    private val _targetPackageName = MutableStateFlow<String?>(null)
+    val targetPackageName: StateFlow<String?> = _targetPackageName.asStateFlow()
+
+    private val _targetAppName = MutableStateFlow<String>("")
+    val targetAppName: StateFlow<String> = _targetAppName.asStateFlow()
+
+    private val _messageCount = MutableStateFlow(0)
+    val messageCount: StateFlow<Int> = _messageCount.asStateFlow()
+
+    private val _isPausedOtherApp = MutableStateFlow(false)
+    val isPausedOtherApp: StateFlow<Boolean> = _isPausedOtherApp.asStateFlow()
+
+    fun setBubbleVisible(visible: Boolean) {
+        _isBubbleVisible.value = visible
+    }
+
+    fun startCapturing(sessionId: Long, packageName: String, appName: String) {
+        _activeSessionId.value = sessionId
+        _targetPackageName.value = packageName
+        _targetAppName.value = appName
+        _messageCount.value = 0
+        _isPausedOtherApp.value = false
+        _isCapturing.value = true
+    }
+
+    fun updateMessageCount(count: Int) {
+        _messageCount.value = count
+    }
+
+    fun setPausedOtherApp(paused: Boolean) {
+        _isPausedOtherApp.value = paused
+    }
+
+    fun stopCapturing() {
+        _isCapturing.value = false
+        _activeSessionId.value = null
+        _targetPackageName.value = null
+        _targetAppName.value = ""
+        _messageCount.value = 0
+        _isPausedOtherApp.value = false
+    }
+}
