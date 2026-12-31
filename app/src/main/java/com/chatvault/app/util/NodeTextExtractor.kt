@@ -5,8 +5,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import com.chatvault.app.data.entity.MessageEntity
 
 /**
- * Extracts visible chat messages, media/voice placeholders, chat title, and
- * best-effort sender direction from an [AccessibilityNodeInfo] window tree (v3).
+ * Extracts visible chat messages, voice transcripts, media bounds, chat title,
+ * and multi-signal sender direction from an [AccessibilityNodeInfo] window tree (v4).
  */
 object NodeTextExtractor {
 
@@ -34,6 +34,24 @@ object NodeTextExtractor {
     private val STANDALONE_NUMBER_REGEX = Regex(
         """^\s*[(\[#]?\d{1,4}[.):/\-]?(\s*\d{1,4})?[)\]]?\s*$"""
     )
+
+    // Matches "You replied to Muse", "You replied to ...", "Replied to ..."
+    private val REPLIED_TO_CHROME_REGEX = Regex(
+        """^\s*(you\s+)?replied\s+to\s+.{1,40}\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Matches bare domain names like "muse.ai", "chatgpt.com", "www.example.com"
+    private val BARE_DOMAIN_REGEX = Regex(
+        """^\s*(https?://)?(www\.)?[a-z0-9\-]+\.(com|ai|io|org|net|app|co|dev|me)(/\S*)?\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val AI_SENDER_LABELS = setOf(
+        "muse", "chatgpt", "claude", "gemini", "assistant", "perplexity", "deepseek", "copilot", "ai"
+    )
+
+    private val USER_SENDER_LABELS = setOf("you", "me", "أنت", "انا", "أنا")
 
     private val NOISE_EXACT = setOf(
         "type a message",
@@ -87,7 +105,7 @@ object NodeTextExtractor {
     )
 
     private val MEDIA_KEYWORDS = listOf(
-        listOf("voice message", "voice note", "ptt", "audio", "waveform", "رسالة صوتية", "مقطع صوتي", "تسجيل صوتي") to "[voice message]",
+        listOf("voice message", "voice note", "ptt", "audio", "waveform", "transcript", "رسالة صوتية", "مقطع صوتي", "تسجيل صوتي") to "[voice message]",
         listOf("photo", "image", "picture", "صورة") to "[image]",
         listOf("video", "فيديو") to "[video]",
         listOf("sticker", "ملصق") to "[sticker]",
@@ -96,13 +114,17 @@ object NodeTextExtractor {
     )
 
     private val VOICE_NODE_HINTS = listOf(
-        "play", "pause", "voice", "audio", "waveform", "seek", "ptt", "تشغيل", "صوت"
+        "play", "pause", "voice", "audio", "waveform", "seek", "ptt", "transcript", "تشغيل", "صوت"
     )
 
+    /**
+     * @param userSide Calibrated screen half representing "Me" ("left" or "right").
+     */
     fun extract(
         root: AccessibilityNodeInfo?,
         screenWidth: Int,
-        screenHeight: Int
+        screenHeight: Int,
+        userSide: String? = null
     ): ExtractionResult {
         if (root == null) return ExtractionResult(null, emptyList())
 
@@ -116,7 +138,7 @@ object NodeTextExtractor {
         val voiceHints = mutableListOf<Pair<Rect, String?>>() // rect, optional duration
         val rect = Rect()
 
-        fun walk(node: AccessibilityNodeInfo?) {
+        fun walk(node: AccessibilityNodeInfo?, parentRoleHint: String?) {
             if (node == null) return
             if (!node.isVisibleToUser) return
             if (node.isEditable) return
@@ -132,14 +154,22 @@ object NodeTextExtractor {
             val desc = node.contentDescription?.toString()?.trim().orEmpty()
             val descLower = desc.lowercase()
 
-            // Top bar area -> candidate chat title (skip chrome like "Invite", "Search", etc.)
+            // Role hint from node text/contentDescription (AI-chat-first)
+            val nodeRoleHint = when {
+                text.lowercase() in AI_SENDER_LABELS || descLower in AI_SENDER_LABELS -> MessageEntity.SENDER_THEM
+                text.lowercase() in USER_SENDER_LABELS || descLower in USER_SENDER_LABELS -> MessageEntity.SENDER_ME
+                viewId.contains("assistant") || viewId.contains("incoming") || viewId.contains("bot") -> MessageEntity.SENDER_THEM
+                viewId.contains("outgoing") || viewId.contains("user_message") -> MessageEntity.SENDER_ME
+                else -> parentRoleHint
+            }
+
+            // Top bar area -> candidate chat title
             if (rect.top in 0..topBarCutoff && !isButton && text.length in 2..60 && !isNoise(text)) {
                 titleCandidates.add(rect.top to text)
             }
 
             // Main scrollable chat area
             if (rect.bottom > topBarCutoff && rect.top < bottomBarCutoff) {
-                // Detect voice note indicators (SeekBar, play button, waveform, duration)
                 val looksLikeVoiceControl =
                     className.contains("SeekBar", ignoreCase = true) ||
                         VOICE_NODE_HINTS.any { hint ->
@@ -150,6 +180,7 @@ object NodeTextExtractor {
                     voiceHints.add(Rect(rect) to dur)
                 }
 
+                // Prefer real text; if missing on a voice/media node, check contentDescription for transcript.
                 if (!isButton && text.isNotEmpty() && !isNoise(text)) {
                     val media = detectMediaPlaceholder(desc)
                     val finalText = if (media == "[document]" && text.isNotBlank()) {
@@ -157,6 +188,13 @@ object NodeTextExtractor {
                     } else {
                         text
                     }
+                    val sender = guessSenderMultiSignal(
+                        leftX = rect.left,
+                        rightX = rect.right,
+                        screenWidth = safeWidth,
+                        roleHint = nodeRoleHint,
+                        userSide = userSide
+                    )
                     rawNodes.add(
                         ExtractedMessage(
                             text = finalText,
@@ -164,7 +202,7 @@ object NodeTextExtractor {
                             bottomY = rect.bottom,
                             leftX = rect.left,
                             rightX = rect.right,
-                            sender = guessSender(rect.left, rect.right, safeWidth),
+                            sender = sender,
                             mediaPlaceholder = media
                         )
                     )
@@ -172,7 +210,20 @@ object NodeTextExtractor {
                     val media = detectMediaPlaceholder(desc)
                     if (media != null) {
                         val dur = if (media == "[voice message]") DURATION_REGEX.find(desc)?.value else null
-                        val label = if (dur != null) "[voice message $dur]" else media
+                        // If a voice node's contentDescription contains a long transcript, preserve it!
+                        val label = when {
+                            media == "[voice message]" && desc.length > 28 && !desc.lowercase().startsWith("voice message") ->
+                                "[voice] $desc"
+                            dur != null -> "[voice message $dur]"
+                            else -> media
+                        }
+                        val sender = guessSenderMultiSignal(
+                            leftX = rect.left,
+                            rightX = rect.right,
+                            screenWidth = safeWidth,
+                            roleHint = nodeRoleHint,
+                            userSide = userSide
+                        )
                         rawNodes.add(
                             ExtractedMessage(
                                 text = label,
@@ -180,7 +231,7 @@ object NodeTextExtractor {
                                 bottomY = rect.bottom,
                                 leftX = rect.left,
                                 rightX = rect.right,
-                                sender = guessSender(rect.left, rect.right, safeWidth),
+                                sender = sender,
                                 mediaPlaceholder = label
                             )
                         )
@@ -192,19 +243,18 @@ object NodeTextExtractor {
             for (i in 0 until childCount) {
                 val child = node.getChild(i)
                 if (child != null) {
-                    walk(child)
+                    walk(child, nodeRoleHint)
                     @Suppress("DEPRECATION")
                     child.recycle()
                 }
             }
         }
 
-        walk(root)
+        walk(root, null)
 
-        // Convert detected voice-note hints (e.g. SeekBar + play button without text)
-        // into "[voice message]" / "[voice message 0:12]" placeholders if not already added nearby.
+        // Add "[voice message]" placeholder for voice controls without an explicit text node nearby.
         val addedVoiceTops = rawNodes
-            .filter { it.mediaPlaceholder?.startsWith("[voice message") == true }
+            .filter { it.mediaPlaceholder?.startsWith("[voice") == true }
             .map { it.topY }
             .toMutableList()
 
@@ -219,7 +269,13 @@ object NodeTextExtractor {
                         bottomY = hintRect.bottom,
                         leftX = hintRect.left,
                         rightX = hintRect.right,
-                        sender = guessSender(hintRect.left, hintRect.right, safeWidth),
+                        sender = guessSenderMultiSignal(
+                            leftX = hintRect.left,
+                            rightX = hintRect.right,
+                            screenWidth = safeWidth,
+                            roleHint = null,
+                            userSide = userSide
+                        ),
                         mediaPlaceholder = label
                     )
                 )
@@ -227,7 +283,7 @@ object NodeTextExtractor {
             }
         }
 
-        // Filter out short single-word labels repeating 3+ times on screen (e.g. "Muse").
+        // Filter short single-word labels repeating 3+ times on screen (e.g. "Muse").
         val frequency = rawNodes.groupingBy { it.text.trim().lowercase() }.eachCount()
         val filtered = rawNodes.filter { msg ->
             if (msg.mediaPlaceholder != null) return@filter true
@@ -237,10 +293,7 @@ object NodeTextExtractor {
             !isRepeatedShortLabel
         }
 
-        // Sort visually top-to-bottom, then left-to-right.
         val sorted = filtered.sortedWith(compareBy<ExtractedMessage> { it.topY }.thenBy { it.leftX })
-
-        // Merge vertically adjacent lines that belong to the same message bubble.
         val merged = mergeAdjacentLines(sorted, safeHeight)
 
         val chatTitle = titleCandidates
@@ -252,12 +305,20 @@ object NodeTextExtractor {
     }
 
     /**
-     * WhatsApp/Telegram-friendly sender direction guess based on horizontal bubble bounds.
-     * - Clearly end-aligned (right in LTR) -> "me"
-     * - Clearly start-aligned (left in LTR) -> "them"
-     * - Full-width / centered / ambiguous -> "unknown"
+     * Multi-signal sender detection:
+     * 1. Explicit role/sender hint (e.g. "Muse"/"assistant" -> them, "You" -> me).
+     * 2. Calibrated bubble side (`userSide`: "left" / "right") when bubble is clearly aligned.
+     * 3. Full-width/ambiguous -> "unknown" (never lazily guesses "me").
      */
-    private fun guessSender(leftX: Int, rightX: Int, screenWidth: Int): String {
+    private fun guessSenderMultiSignal(
+        leftX: Int,
+        rightX: Int,
+        screenWidth: Int,
+        roleHint: String?,
+        userSide: String?
+    ): String {
+        if (roleHint != null) return roleHint
+
         val leftMargin = leftX.coerceAtLeast(0).toFloat() / screenWidth
         val rightMargin = (screenWidth - rightX).coerceAtLeast(0).toFloat() / screenWidth
         val widthRatio = (rightX - leftX).coerceAtLeast(0).toFloat() / screenWidth
@@ -265,11 +326,14 @@ object NodeTextExtractor {
 
         if (widthRatio > 0.86f) return MessageEntity.SENDER_UNKNOWN
 
-        return when {
-            leftMargin > rightMargin + 0.08f || centerRatio > 0.58f -> MessageEntity.SENDER_ME
-            rightMargin > leftMargin + 0.08f || centerRatio < 0.42f -> MessageEntity.SENDER_THEM
-            else -> MessageEntity.SENDER_UNKNOWN
+        val bubbleSide = when {
+            leftMargin > rightMargin + 0.08f || centerRatio > 0.58f -> "right"
+            rightMargin > leftMargin + 0.08f || centerRatio < 0.42f -> "left"
+            else -> return MessageEntity.SENDER_UNKNOWN
         }
+
+        val mySide = userSide ?: "right"
+        return if (bubbleSide == mySide) MessageEntity.SENDER_ME else MessageEntity.SENDER_THEM
     }
 
     private fun mergeAdjacentLines(
@@ -313,6 +377,8 @@ object NodeTextExtractor {
         if (lower in NOISE_EXACT) return true
         if (TIME_ONLY_REGEX.matches(trimmed)) return true
         if (STANDALONE_NUMBER_REGEX.matches(trimmed)) return true
+        if (REPLIED_TO_CHROME_REGEX.matches(trimmed)) return true
+        if (BARE_DOMAIN_REGEX.matches(trimmed)) return true
         if (trimmed.all { !it.isLetterOrDigit() }) return true
         return false
     }
@@ -326,5 +392,41 @@ object NodeTextExtractor {
             }
         }
         return null
+    }
+
+    /**
+     * Diagnostic helper: dumps the raw accessibility node tree (class, viewId, text,
+     * contentDescription, bounds) for debugging voice notes & AI chat layouts.
+     */
+    fun dumpNodeTree(root: AccessibilityNodeInfo?): String {
+        if (root == null) return "(no active window)"
+        val sb = StringBuilder()
+        val rect = Rect()
+
+        fun dump(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null) return
+            node.getBoundsInScreen(rect)
+            val indent = "  ".repeat(depth.coerceAtMost(20))
+            val cls = node.className?.toString()?.substringAfterLast('.').orEmpty()
+            val id = node.viewIdResourceName?.substringAfterLast('/').orEmpty()
+            val txt = node.text?.toString()?.replace("\n", "\\n").orEmpty()
+            val desc = node.contentDescription?.toString()?.replace("\n", "\\n").orEmpty()
+            if (txt.isNotEmpty() || desc.isNotEmpty() || id.isNotEmpty() || cls.contains("SeekBar")) {
+                sb.appendLine(
+                    "$indent$cls id=$id bounds=[${rect.left},${rect.top},${rect.right},${rect.bottom}] text=\"$txt\" desc=\"$desc\""
+                )
+            }
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i)
+                if (child != null) {
+                    dump(child, depth + 1)
+                    @Suppress("DEPRECATION")
+                    child.recycle()
+                }
+            }
+        }
+
+        dump(root, 0)
+        return sb.toString()
     }
 }

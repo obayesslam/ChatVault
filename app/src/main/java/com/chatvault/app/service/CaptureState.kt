@@ -30,14 +30,31 @@ object CaptureState {
     private val _isPausedOtherApp = MutableStateFlow(false)
     val isPausedOtherApp: StateFlow<Boolean> = _isPausedOtherApp.asStateFlow()
 
+    /** Calibrated screen half representing "Me" ("left" or "right"). */
+    private val _userSide = MutableStateFlow<String>("right")
+    val userSide: StateFlow<String> = _userSide.asStateFlow()
+
+    /** Optional per-session toggle for MediaProjection image/sticker capture. */
+    private val _captureMediaEnabled = MutableStateFlow(false)
+    val captureMediaEnabled: StateFlow<Boolean> = _captureMediaEnabled.asStateFlow()
+
     fun setBubbleVisible(visible: Boolean) {
         _isBubbleVisible.value = visible
     }
 
-    fun startCapturing(sessionId: Long, packageName: String, appName: String) {
+    fun setUserSide(side: String) {
+        _userSide.value = side
+    }
+
+    fun setCaptureMediaEnabled(enabled: Boolean) {
+        _captureMediaEnabled.value = enabled
+    }
+
+    fun startCapturing(sessionId: Long, packageName: String, appName: String, userSide: String) {
         _activeSessionId.value = sessionId
         _targetPackageName.value = packageName
         _targetAppName.value = appName
+        _userSide.value = userSide
         _messageCount.value = 0
         _isPausedOtherApp.value = false
         _isCapturing.value = true

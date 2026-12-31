@@ -33,6 +33,9 @@ interface MessageDao {
     @Query("UPDATE messages SET orderIndex = :orderIndex WHERE id = :id")
     suspend fun updateOrderIndex(id: Long, orderIndex: Int)
 
+    @Query("UPDATE messages SET mediaPath = :mediaPath WHERE id = :id")
+    suspend fun updateMediaPath(id: Long, mediaPath: String)
+
     @Query("SELECT COUNT(*) FROM messages WHERE sessionId = :sessionId")
     suspend fun countForSession(sessionId: Long): Int
 }

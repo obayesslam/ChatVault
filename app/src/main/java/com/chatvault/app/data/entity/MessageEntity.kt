@@ -27,10 +27,12 @@ data class MessageEntity(
     val orderIndex: Int,
     /** SHA-256 prefix hash of normalized text for fast lookup & dedupe. */
     val contentHash: String,
-    /** Optional placeholder tag such as "[image]" or "[voice message]". */
+    /** Optional placeholder tag such as "[image]" or "[voice message 0:12]". */
     val mediaPlaceholder: String? = null,
     /** Best-effort direction guess: "me", "them", or "unknown". */
-    val sender: String = SENDER_UNKNOWN
+    val sender: String = SENDER_UNKNOWN,
+    /** Optional local path to captured JPEG thumbnail in app-private storage. */
+    val mediaPath: String? = null
 ) {
     companion object {
         const val SENDER_ME = "me"

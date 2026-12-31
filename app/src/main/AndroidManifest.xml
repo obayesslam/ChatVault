@@ -6,6 +6,7 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
@@ -29,11 +30,19 @@
             </intent-filter>
         </activity>
 
+        <!-- Transparent trampoline to request one-time MediaProjection consent per session -->
+        <activity
+            android:name=".service.MediaCaptureConsentActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Foreground service that displays the draggable floating capture bubble -->
         <service
             android:name=".service.FloatingBubbleService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|mediaProjection">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="floating_capture_bubble" />
@@ -53,7 +62,7 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <!-- FileProvider for exporting .txt and .md transcripts via Android share sheet -->
+        <!-- FileProvider for exporting .txt, .md, and diagnostic node dumps -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -34,14 +34,24 @@ class ChatVaultRepository(private val database: ChatVaultDatabase) {
     suspend fun getMessages(sessionId: Long): List<MessageEntity> =
         messageDao.getBySession(sessionId)
 
-    suspend fun startSession(title: String, packageName: String, appName: String): Long {
+    suspend fun startSession(
+        title: String,
+        packageName: String,
+        appName: String,
+        userSide: String? = null
+    ): Long {
         val entity = SessionEntity(
             title = title,
             packageName = packageName,
             appName = appName,
-            startedAt = System.currentTimeMillis()
+            startedAt = System.currentTimeMillis(),
+            userSide = userSide
         )
         return sessionDao.insert(entity)
+    }
+
+    suspend fun updateMediaPath(messageId: Long, mediaPath: String) {
+        messageDao.updateMediaPath(messageId, mediaPath)
     }
 
     /**

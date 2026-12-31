@@ -35,10 +35,12 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Foreground service rendering the calm, palette-matched floating capture bubble.
- * - Idle: deep green (#2F5D50) circular bubble with subtle shadow.
- * - Expanded: smooth scale/alpha reveal of Save and Close chips.
- * - Recording: muted red (#B5443C) with live captured message count.
+ * Foreground service rendering the calm, palette-matched floating capture bubble (v4).
+ * - Bubble-side calibration: the half of the screen where you leave the bubble
+ *   when tapping Save becomes your calibrated "Me" side for that session/app.
+ * - Optional Media toggle (OFF by default): requests one-time MediaProjection consent
+ *   at session start when ON.
+ * - Includes a quick diagnostic "Dump" chip to export the raw node tree.
  */
 class FloatingBubbleService : Service() {
 
@@ -47,6 +49,8 @@ class FloatingBubbleService : Service() {
     private var rootContainer: LinearLayout? = null
     private var mainBubbleView: TextView? = null
     private var saveButtonView: TextView? = null
+    private var mediaToggleView: TextView? = null
+    private var dumpButtonView: TextView? = null
     private var closeButtonView: TextView? = null
 
     private var isExpanded = false
@@ -83,6 +87,7 @@ class FloatingBubbleService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         CaptureState.setBubbleVisible(false)
+        MediaCaptureHelper.stopProjection()
         rootContainer?.let {
             try {
                 windowManager.removeView(it)
@@ -157,8 +162,38 @@ class FloatingBubbleService : Service() {
             setOnClickListener { onSaveClicked() }
         }
 
+        val mediaBtn = createActionChip(
+            label = mediaChipLabel(CaptureState.captureMediaEnabled.value),
+            bgColor = COLOR_CLAY_ACCENT
+        ).apply {
+            visibility = View.GONE
+            alpha = 0f
+            setOnClickListener {
+                val next = !CaptureState.captureMediaEnabled.value
+                CaptureState.setCaptureMediaEnabled(next)
+                text = mediaChipLabel(next)
+            }
+        }
+
+        val dumpBtn = createActionChip(
+            label = "Dump",
+            bgColor = COLOR_CLOSE_INK
+        ).apply {
+            visibility = View.GONE
+            alpha = 0f
+            setOnClickListener {
+                setExpanded(false)
+                ChatCaptureAccessibilityService.instance?.exportDiagnosticTreeDump(this@FloatingBubbleService)
+                    ?: Toast.makeText(
+                        this@FloatingBubbleService,
+                        getString(R.string.perm_accessibility_title),
+                        Toast.LENGTH_SHORT
+                    ).show()
+            }
+        }
+
         val closeBtn = createActionChip(
-            label = "✕ ${getString(R.string.bubble_close)}",
+            label = "✕",
             bgColor = COLOR_CLOSE_INK
         ).apply {
             visibility = View.GONE
@@ -171,6 +206,8 @@ class FloatingBubbleService : Service() {
 
         container.addView(bubble)
         container.addView(saveBtn)
+        container.addView(mediaBtn)
+        container.addView(dumpBtn)
         container.addView(closeBtn)
 
         attachDragAndTapListener(bubble)
@@ -178,19 +215,24 @@ class FloatingBubbleService : Service() {
         rootContainer = container
         mainBubbleView = bubble
         saveButtonView = saveBtn
+        mediaToggleView = mediaBtn
+        dumpButtonView = dumpBtn
         closeButtonView = closeBtn
 
         windowManager.addView(container, layoutParams)
     }
 
+    private fun mediaChipLabel(enabled: Boolean): String =
+        if (enabled) "Media: ON" else "Media: OFF"
+
     private fun createActionChip(label: String, bgColor: Int): TextView {
         val density = resources.displayMetrics.density
-        val padH = (12 * density).toInt()
+        val padH = (10 * density).toInt()
         val padV = (8 * density).toInt()
         return TextView(this).apply {
             text = label
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setPadding(padH, padV, padH, padV)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -202,7 +244,7 @@ class FloatingBubbleService : Service() {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                marginStart = (8 * density).toInt()
+                marginStart = (6 * density).toInt()
             }
         }
     }
@@ -275,12 +317,26 @@ class FloatingBubbleService : Service() {
         }
     }
 
+    private fun currentCalibratedSide(): String {
+        val screenWidth = resources.displayMetrics.widthPixels
+        val bubbleCenterX = layoutParams.x + (mainBubbleView?.width ?: 0) / 2
+        return if (bubbleCenterX < screenWidth / 2) "left" else "right"
+    }
+
     private fun onBubbleTapped() {
         if (CaptureState.isCapturing.value) {
             ChatCaptureAccessibilityService.instance?.endCaptureSession()
             setExpanded(false)
         } else {
-            setExpanded(!isExpanded)
+            val expanding = !isExpanded
+            setExpanded(expanding)
+            if (expanding) {
+                Toast.makeText(
+                    this,
+                    "Place the bubble on YOUR side of the chat before tapping Save",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
     }
 
@@ -297,22 +353,42 @@ class FloatingBubbleService : Service() {
             PermissionUtils.openAccessibilitySettings(this)
             return
         }
-        service.beginCaptureSession { started ->
-            if (!started) {
-                serviceScope.launch {
-                    Toast.makeText(
-                        this@FloatingBubbleService,
-                        "Open a chat app first, then tap Save.",
-                        Toast.LENGTH_SHORT
-                    ).show()
+
+        val userSide = currentCalibratedSide()
+        val wantsMedia = CaptureState.captureMediaEnabled.value
+
+        fun launchSession() {
+            service.beginCaptureSession(userSide) { started ->
+                if (!started) {
+                    serviceScope.launch {
+                        Toast.makeText(
+                            this@FloatingBubbleService,
+                            "Open a chat app first, then tap Save.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             }
+        }
+
+        if (wantsMedia && !MediaCaptureHelper.isActive()) {
+            MediaCaptureConsentActivity.request(this) { granted ->
+                if (!granted) {
+                    CaptureState.setCaptureMediaEnabled(false)
+                    serviceScope.launch {
+                        mediaToggleView?.text = mediaChipLabel(false)
+                    }
+                }
+                launchSession()
+            }
+        } else {
+            launchSession()
         }
     }
 
     private fun setExpanded(expand: Boolean) {
         isExpanded = expand
-        val chips = listOfNotNull(saveButtonView, closeButtonView)
+        val chips = listOfNotNull(saveButtonView, mediaToggleView, dumpButtonView, closeButtonView)
         if (expand) {
             chips.forEach { chip ->
                 chip.visibility = View.VISIBLE
@@ -402,6 +478,7 @@ class FloatingBubbleService : Service() {
 
         private val COLOR_PRIMARY_GREEN = Color.parseColor("#2F5D50")
         private val COLOR_RECORD_RED = Color.parseColor("#B5443C")
+        private val COLOR_CLAY_ACCENT = Color.parseColor("#C08552")
         private val COLOR_CLOSE_INK = Color.parseColor("#3D3931")
 
         fun start(context: Context) {

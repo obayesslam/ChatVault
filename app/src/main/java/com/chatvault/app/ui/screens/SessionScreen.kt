@@ -1,6 +1,8 @@
 package com.chatvault.app.ui.screens
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -47,6 +50,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,8 +61,10 @@ import androidx.compose.ui.unit.sp
 import com.chatvault.app.R
 import com.chatvault.app.data.ChatVaultRepository
 import com.chatvault.app.data.entity.MessageEntity
+import com.chatvault.app.service.MediaCaptureHelper
 import com.chatvault.app.util.ExportHelper
 import kotlinx.coroutines.launch
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -111,8 +119,16 @@ fun SessionScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         session?.let { s ->
+                            val mediaBytes = remember(sessionId, messages.size) {
+                                MediaCaptureHelper.sessionMediaSizeBytes(context, sessionId)
+                            }
+                            val sizeLabel = if (mediaBytes > 0L) {
+                                " · %.1f MB".format(mediaBytes / (1024f * 1024f))
+                            } else {
+                                ""
+                            }
                             Text(
-                                text = "${s.appName} · ${stringResource(R.string.message_count_format, messages.size)}",
+                                text = "${s.appName} · ${stringResource(R.string.message_count_format, messages.size)}$sizeLabel",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -332,6 +348,24 @@ private fun MessageBubble(message: MessageEntity) {
             border = border
         ) {
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                val bitmap = remember(message.mediaPath) {
+                    message.mediaPath?.let { path ->
+                        val f = File(path)
+                        if (f.exists()) BitmapFactory.decodeFile(path)?.asImageBitmap() else null
+                    }
+                }
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = message.mediaPlaceholder,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 100.dp, max = 260.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
                 Text(
                     text = message.text,
                     style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),

@@ -12,5 +12,7 @@ data class SessionEntity(
     val appName: String,
     val startedAt: Long,
     val endedAt: Long? = null,
-    val messageCount: Int = 0
+    val messageCount: Int = 0,
+    /** Calibrated side of the screen representing "Me" ("left" or "right"). */
+    val userSide: String? = null
 )
