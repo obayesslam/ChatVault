@@ -154,12 +154,23 @@ object NodeTextExtractor {
             val desc = node.contentDescription?.toString()?.trim().orEmpty()
             val descLower = desc.lowercase()
 
-            // Role hint from node text/contentDescription (AI-chat-first)
+            // Skip app chrome subtrees (nav bars, invite buttons, composer)
+            if (viewId.contains("invite") || viewId.contains("fixed-nav") ||
+                viewId.contains("fixed-tab") || viewId.contains("message-input")
+            ) return
+
+            // Role hint: explicit message container ids win (verified from a
+            // real Muse node dump: hatch-message-user / hatch-message-assistant),
+            // then sender labels, then inherited parent hint.
             val nodeRoleHint = when {
+                viewId.contains("message-user") || viewId.contains("message_user") ||
+                    viewId.contains("outgoing") || viewId.contains("user_message") ->
+                    MessageEntity.SENDER_ME
+                viewId.contains("message-assistant") || viewId.contains("message_assistant") ||
+                    viewId.contains("assistant") || viewId.contains("incoming") ||
+                    viewId.contains("bot") -> MessageEntity.SENDER_THEM
                 text.lowercase() in AI_SENDER_LABELS || descLower in AI_SENDER_LABELS -> MessageEntity.SENDER_THEM
                 text.lowercase() in USER_SENDER_LABELS || descLower in USER_SENDER_LABELS -> MessageEntity.SENDER_ME
-                viewId.contains("assistant") || viewId.contains("incoming") || viewId.contains("bot") -> MessageEntity.SENDER_THEM
-                viewId.contains("outgoing") || viewId.contains("user_message") -> MessageEntity.SENDER_ME
                 else -> parentRoleHint
             }
 
