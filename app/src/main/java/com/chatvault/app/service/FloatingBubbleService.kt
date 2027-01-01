@@ -387,13 +387,6 @@ class FloatingBubbleService : Service() {
         } else {
             val expanding = !isExpanded
             setExpanded(expanding)
-            if (expanding) {
-                Toast.makeText(
-                    this,
-                    "Place the bubble on YOUR side of the chat before tapping Save",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
         }
     }
 
@@ -411,7 +404,10 @@ class FloatingBubbleService : Service() {
             return
         }
 
-        val userSide = currentCalibratedSide()
+        // Bubble position no longer calibrates sender side: explicit message
+        // container ids (AI chats) and standard alignment (WhatsApp etc.)
+        // decide Me/Them, so parking the bubble on the "wrong" side is safe.
+        val userSide = "right"
         val wantsMedia = CaptureState.captureMediaEnabled.value
 
         fun launchSession() {
