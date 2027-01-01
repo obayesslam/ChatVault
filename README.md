@@ -71,3 +71,4 @@ app/src/main/java/com/chatvault/app/
 - Media attachments and voice notes cannot be downloaded from other apps; when detectable via accessibility descriptions, they are recorded as placeholders like `[image]`, `[voice message]`, `[video]`, `[sticker]`, `[GIF]`, or `[file]`.
 - Because different chat apps structure their view hierarchies differently, sender attribution (me vs. other) is not reliably available across all apps without app-specific scrapers.
 - On some OEM skins (MIUI, OneUI, ColorOS), you may need to disable battery optimization for ChatVault if the system aggressively kills background services.
+
