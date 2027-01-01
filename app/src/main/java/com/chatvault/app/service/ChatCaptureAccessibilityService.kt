@@ -28,12 +28,15 @@ class ChatCaptureAccessibilityService : AccessibilityService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val deduplicator = MessageDeduplicator()
+    private val screenshotCapturer = ScreenshotCapturer()
     private val scanMutex = Mutex()
     private var lastDefaultTitle: String = ""
     @Volatile
     private var lastScrollDirection = MessageDeduplicator.ScrollDirection.UNKNOWN
     @Volatile
     private var lastScrollEventTime = 0L
+    private var pendingScreenshotJob: kotlinx.coroutines.Job? = null
+    private var screenshotStorageWarned = false
 
     private val eventSignal = MutableSharedFlow<String>(extraBufferCapacity = 64)
 
@@ -67,9 +70,91 @@ class ChatCaptureAccessibilityService : AccessibilityService() {
             }
             if (deltaY < 0) lastScrollDirection = MessageDeduplicator.ScrollDirection.UP
             else if (deltaY > 0) lastScrollDirection = MessageDeduplicator.ScrollDirection.DOWN
+
+            if (CaptureState.captureMode.value == CaptureState.CaptureMode.SCREENSHOT) {
+                scheduleScreenshotCapture(pkg)
+                return
+            }
+        }
+
+        if (CaptureState.captureMode.value == CaptureState.CaptureMode.SCREENSHOT) {
+            return
         }
 
         eventSignal.tryEmit(pkg)
+    }
+
+    private fun scheduleScreenshotCapture(pkg: String) {
+        val lockedPkg = CaptureState.targetPackageName.value
+        if (lockedPkg != null && pkg != lockedPkg) {
+            CaptureState.setPausedOtherApp(true)
+            return
+        }
+        CaptureState.setPausedOtherApp(false)
+
+        pendingScreenshotJob?.cancel()
+        pendingScreenshotJob = serviceScope.launch {
+            kotlinx.coroutines.delay(SCREENSHOT_SETTLE_MS)
+            captureOneScreenshotFrame()
+        }
+    }
+
+    private suspend fun captureOneScreenshotFrame() {
+        if (!CaptureState.isCapturing.value) return
+        if (CaptureState.captureMode.value != CaptureState.CaptureMode.SCREENSHOT) return
+        if (!MediaCaptureHelper.isActive()) return
+        val sessionId = CaptureState.activeSessionId.value ?: return
+
+        // Temporarily hide the floating bubble so it doesn't cover messages in the screenshot.
+        FloatingBubbleService.instance?.setBubbleTemporarilyHidden(true)
+        kotlinx.coroutines.delay(50L)
+
+        val deferred = kotlinx.coroutines.CompletableDeferred<android.graphics.Bitmap?>()
+        MediaCaptureHelper.captureFullFrame { bmp ->
+            deferred.complete(bmp)
+        }
+        val bitmap = deferred.await()
+        FloatingBubbleService.instance?.setBubbleTemporarilyHidden(false)
+        if (bitmap == null) return
+
+        scanMutex.withLock {
+            if (!CaptureState.isCapturing.value) {
+                if (!bitmap.isRecycled) bitmap.recycle()
+                return
+            }
+            val result = screenshotCapturer.processAndSave(applicationContext, sessionId, bitmap)
+                ?: return
+            val repo = (application as ChatVaultApp).repository
+            val now = System.currentTimeMillis()
+            val entity = MessageEntity(
+                sessionId = sessionId,
+                text = "[Screenshot #${result.frameNumber}]",
+                capturedAt = now,
+                orderIndex = result.frameNumber * 10,
+                contentHash = "shot_${sessionId}_${result.frameNumber}",
+                mediaPlaceholder = "[screenshot]",
+                mediaPath = result.filePath,
+                sender = MessageEntity.SENDER_UNKNOWN
+            )
+            repo.saveMessagesBatch(
+                sessionId = sessionId,
+                newMessages = listOf(entity),
+                rebalancedOrders = emptyList(),
+                newTotalCount = result.frameNumber
+            )
+            CaptureState.updateMessageCount(result.frameNumber)
+
+            if (!screenshotStorageWarned && result.totalSessionBytes >= ScreenshotCapturer.STORAGE_WARNING_BYTES) {
+                screenshotStorageWarned = true
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(
+                        applicationContext,
+                        "This screenshot session is over 25 MB. Consider stopping and starting a new part.",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
     }
 
     private suspend fun processSnapshotOffMain(pkg: String) {
@@ -199,8 +284,11 @@ class ChatCaptureAccessibilityService : AccessibilityService() {
         val title = initialExtraction.chatTitle?.takeIf { it.isNotBlank() } ?: defaultTitle
 
         serviceScope.launch {
+            val isScreenshotMode = CaptureState.captureMode.value == CaptureState.CaptureMode.SCREENSHOT
             scanMutex.withLock {
                 deduplicator.reset()
+                screenshotCapturer.reset()
+                screenshotStorageWarned = false
                 val repo = (application as ChatVaultApp).repository
                 val sessionId = repo.startSession(
                     title = title,
@@ -210,42 +298,53 @@ class ChatCaptureAccessibilityService : AccessibilityService() {
                 )
                 CaptureState.startCapturing(sessionId, targetPkg, appName, userSide)
 
-                val merge = deduplicator.merge(initialExtraction.messages, lastScrollDirection)
-                if (merge.insertedItems.isNotEmpty()) {
-                    val now = System.currentTimeMillis()
-                    val entities = merge.insertedItems.map { item ->
-                        MessageEntity(
+                if (!isScreenshotMode) {
+                    val merge = deduplicator.merge(initialExtraction.messages, lastScrollDirection)
+                    if (merge.insertedItems.isNotEmpty()) {
+                        val now = System.currentTimeMillis()
+                        val entities = merge.insertedItems.map { item ->
+                            MessageEntity(
+                                sessionId = sessionId,
+                                text = item.text,
+                                capturedAt = now,
+                                orderIndex = item.orderIndex,
+                                contentHash = item.hash,
+                                mediaPlaceholder = item.mediaPlaceholder,
+                                sender = item.sender
+                            )
+                        }
+                        val insertedIds = repo.saveMessagesBatch(
                             sessionId = sessionId,
-                            text = item.text,
-                            capturedAt = now,
-                            orderIndex = item.orderIndex,
-                            contentHash = item.hash,
-                            mediaPlaceholder = item.mediaPlaceholder,
-                            sender = item.sender
+                            newMessages = entities,
+                            rebalancedOrders = emptyList(),
+                            newTotalCount = merge.totalCount
                         )
+                        deduplicator.bindInsertedIds(merge.insertedItems, insertedIds)
+                        CaptureState.updateMessageCount(merge.totalCount)
                     }
-                    val insertedIds = repo.saveMessagesBatch(
-                        sessionId = sessionId,
-                        newMessages = entities,
-                        rebalancedOrders = emptyList(),
-                        newTotalCount = merge.totalCount
-                    )
-                    deduplicator.bindInsertedIds(merge.insertedItems, insertedIds)
-                    CaptureState.updateMessageCount(merge.totalCount)
                 }
             }
             onStarted(true)
+            if (isScreenshotMode) {
+                kotlinx.coroutines.delay(150L)
+                captureOneScreenshotFrame()
+            }
         }
     }
 
     fun endCaptureSession() {
         val sessionId = CaptureState.activeSessionId.value
+        pendingScreenshotJob?.cancel()
+        pendingScreenshotJob = null
+        FloatingBubbleService.instance?.setBubbleTemporarilyHidden(false)
         CaptureState.stopCapturing()
         MediaCaptureHelper.stopProjection()
         lastDefaultTitle = ""
         serviceScope.launch {
             scanMutex.withLock {
                 deduplicator.reset()
+                screenshotCapturer.reset()
+                screenshotStorageWarned = false
             }
             if (sessionId != null) {
                 val repo = (application as ChatVaultApp).repository
@@ -283,6 +382,7 @@ class ChatCaptureAccessibilityService : AccessibilityService() {
     companion object {
         private const val THROTTLE_MS = 180L
         private const val MEDIA_SETTLE_MS = 400L
+        private const val SCREENSHOT_SETTLE_MS = 550L
 
         @Volatile
         var instance: ChatCaptureAccessibilityService? = null

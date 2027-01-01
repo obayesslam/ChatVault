@@ -313,6 +313,53 @@ fun SessionScreen(
 @Composable
 private fun MessageBubble(message: MessageEntity) {
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+
+    if (message.mediaPlaceholder == "[screenshot]") {
+        val shotBitmap = remember(message.mediaPath) {
+            message.mediaPath?.let { path ->
+                val f = File(path)
+                if (f.exists()) BitmapFactory.decodeFile(path)?.asImageBitmap() else null
+            }
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(modifier = Modifier.padding(8.dp)) {
+                if (shotBitmap != null) {
+                    Image(
+                        bitmap = shotBitmap,
+                        contentDescription = message.text,
+                        contentScale = ContentScale.FillWidth,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = timeFormat.format(Date(message.capturedAt)),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+        return
+    }
+
     val isMe = message.sender == MessageEntity.SENDER_ME
     val isUnknown = message.sender == MessageEntity.SENDER_UNKNOWN
 

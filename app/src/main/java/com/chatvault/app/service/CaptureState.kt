@@ -34,9 +34,18 @@ object CaptureState {
     private val _userSide = MutableStateFlow<String>("right")
     val userSide: StateFlow<String> = _userSide.asStateFlow()
 
-    /** Optional per-session toggle for MediaProjection image/sticker capture. */
+    enum class CaptureMode {
+        TEXT,
+        SCREENSHOT
+    }
+
+    /** Optional per-session toggle for MediaProjection image/sticker capture (Text mode). */
     private val _captureMediaEnabled = MutableStateFlow(false)
     val captureMediaEnabled: StateFlow<Boolean> = _captureMediaEnabled.asStateFlow()
+
+    /** Active capture mode chosen from the floating bubble (Text or Screenshot). */
+    private val _captureMode = MutableStateFlow(CaptureMode.TEXT)
+    val captureMode: StateFlow<CaptureMode> = _captureMode.asStateFlow()
 
     fun setBubbleVisible(visible: Boolean) {
         _isBubbleVisible.value = visible
@@ -48,6 +57,10 @@ object CaptureState {
 
     fun setCaptureMediaEnabled(enabled: Boolean) {
         _captureMediaEnabled.value = enabled
+    }
+
+    fun setCaptureMode(mode: CaptureMode) {
+        _captureMode.value = mode
     }
 
     fun startCapturing(sessionId: Long, packageName: String, appName: String, userSide: String) {

@@ -51,6 +51,7 @@ class FloatingBubbleService : Service() {
     private var rootContainer: LinearLayout? = null
     private var mainBubbleView: TextView? = null
     private var saveButtonView: TextView? = null
+    private var modeToggleView: TextView? = null
     private var mediaToggleView: TextView? = null
     private var dumpButtonView: TextView? = null
     private var closeButtonView: TextView? = null
@@ -219,6 +220,29 @@ class FloatingBubbleService : Service() {
             setOnClickListener { onSaveClicked() }
         }
 
+        val modeBtn = createActionChip(
+            label = modeChipLabel(CaptureState.captureMode.value),
+            bgColor = COLOR_PRIMARY_GREEN
+        ).apply {
+            visibility = View.GONE
+            alpha = 0f
+            setOnClickListener {
+                val next = if (CaptureState.captureMode.value == CaptureState.CaptureMode.TEXT) {
+                    CaptureState.CaptureMode.SCREENSHOT
+                } else {
+                    CaptureState.CaptureMode.TEXT
+                }
+                CaptureState.setCaptureMode(next)
+                text = modeChipLabel(next)
+                // Media toggle only applies to Text mode
+                mediaToggleView?.visibility = if (isExpanded && next == CaptureState.CaptureMode.TEXT) {
+                    View.VISIBLE
+                } else {
+                    View.GONE
+                }
+            }
+        }
+
         val mediaBtn = createActionChip(
             label = mediaChipLabel(CaptureState.captureMediaEnabled.value),
             bgColor = COLOR_CLAY_ACCENT
@@ -263,6 +287,7 @@ class FloatingBubbleService : Service() {
 
         container.addView(bubble)
         container.addView(saveBtn)
+        container.addView(modeBtn)
         container.addView(mediaBtn)
         container.addView(dumpBtn)
         container.addView(closeBtn)
@@ -272,11 +297,25 @@ class FloatingBubbleService : Service() {
         rootContainer = container
         mainBubbleView = bubble
         saveButtonView = saveBtn
+        modeToggleView = modeBtn
         mediaToggleView = mediaBtn
         dumpButtonView = dumpBtn
         closeButtonView = closeBtn
 
         windowManager.addView(container, layoutParams)
+    }
+
+    private fun modeChipLabel(mode: CaptureState.CaptureMode): String =
+        if (mode == CaptureState.CaptureMode.SCREENSHOT) "Mode: Shot" else "Mode: Text"
+
+    /**
+     * Temporarily hides/shows the floating bubble overlay so Screenshot mode
+     * frames do not include the bubble itself.
+     */
+    fun setBubbleTemporarilyHidden(hidden: Boolean) {
+        serviceScope.launch {
+            rootContainer?.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
+        }
     }
 
     private fun mediaChipLabel(enabled: Boolean): String =
@@ -408,7 +447,8 @@ class FloatingBubbleService : Service() {
         // container ids (AI chats) and standard alignment (WhatsApp etc.)
         // decide Me/Them, so parking the bubble on the "wrong" side is safe.
         val userSide = "right"
-        val wantsMedia = CaptureState.captureMediaEnabled.value
+        val isScreenshotMode = CaptureState.captureMode.value == CaptureState.CaptureMode.SCREENSHOT
+        val wantsMedia = isScreenshotMode || CaptureState.captureMediaEnabled.value
 
         fun launchSession() {
             service.beginCaptureSession(userSide) { started ->
@@ -420,6 +460,14 @@ class FloatingBubbleService : Service() {
                             Toast.LENGTH_SHORT
                         ).show()
                     }
+                } else if (isScreenshotMode) {
+                    serviceScope.launch {
+                        Toast.makeText(
+                            this@FloatingBubbleService,
+                            "Screenshot mode active — scroll slowly. Long chats use more storage.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 }
             }
         }
@@ -427,6 +475,16 @@ class FloatingBubbleService : Service() {
         if (wantsMedia && !MediaCaptureHelper.isActive()) {
             MediaCaptureConsentActivity.request(this) { granted ->
                 if (!granted) {
+                    if (isScreenshotMode) {
+                        serviceScope.launch {
+                            Toast.makeText(
+                                this@FloatingBubbleService,
+                                "Screen capture permission is required for Screenshot mode.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        return@request
+                    }
                     CaptureState.setCaptureMediaEnabled(false)
                     serviceScope.launch {
                         mediaToggleView?.text = mediaChipLabel(false)
@@ -441,18 +499,27 @@ class FloatingBubbleService : Service() {
 
     private fun setExpanded(expand: Boolean) {
         isExpanded = expand
-        val chips = listOfNotNull(saveButtonView, mediaToggleView, dumpButtonView, closeButtonView)
+        val showMediaChip = CaptureState.captureMode.value == CaptureState.CaptureMode.TEXT
+        val chips = listOfNotNull(
+            saveButtonView,
+            modeToggleView,
+            if (showMediaChip) mediaToggleView else null,
+            dumpButtonView,
+            closeButtonView
+        )
         if (expand) {
+            if (!showMediaChip) mediaToggleView?.visibility = View.GONE
             chips.forEach { chip ->
                 chip.visibility = View.VISIBLE
                 chip.animate().alpha(1f).setDuration(150).start()
             }
         } else {
-            chips.forEach { chip ->
-                chip.animate().alpha(0f).setDuration(120).withEndAction {
-                    if (!isExpanded) chip.visibility = View.GONE
-                }.start()
-            }
+            listOfNotNull(saveButtonView, modeToggleView, mediaToggleView, dumpButtonView, closeButtonView)
+                .forEach { chip ->
+                    chip.animate().alpha(0f).setDuration(120).withEndAction {
+                        if (!isExpanded) chip.visibility = View.GONE
+                    }.start()
+                }
         }
     }
 

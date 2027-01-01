@@ -178,6 +178,60 @@ object MediaCaptureHelper {
         }
     }
 
+    /**
+     * Captures the latest full-screen frame on the background HandlerThread for Screenshot mode.
+     * Caller owns recycling the returned [Bitmap] once processed.
+     */
+    fun captureFullFrame(onFrame: (Bitmap?) -> Unit) {
+        val reader = imageReader ?: run {
+            onFrame(null)
+            return
+        }
+        val handler = bgHandler ?: run {
+            onFrame(null)
+            return
+        }
+
+        handler.post {
+            val image = try {
+                reader.acquireLatestImage()
+            } catch (_: Throwable) {
+                null
+            } ?: run {
+                onFrame(null)
+                return@post
+            }
+
+            try {
+                val plane = image.planes[0]
+                val buffer = plane.buffer
+                val pixelStride = plane.pixelStride
+                val rowStride = plane.rowStride
+                val rowPadding = rowStride - pixelStride * image.width
+
+                val full = Bitmap.createBitmap(
+                    image.width + rowPadding / pixelStride,
+                    image.height,
+                    Bitmap.Config.ARGB_8888
+                )
+                full.copyPixelsFromBuffer(buffer)
+
+                val cropped = if (rowPadding > 0) {
+                    val c = Bitmap.createBitmap(full, 0, 0, image.width, image.height)
+                    full.recycle()
+                    c
+                } else {
+                    full
+                }
+                onFrame(cropped)
+            } catch (_: Throwable) {
+                onFrame(null)
+            } finally {
+                image.close()
+            }
+        }
+    }
+
     fun stopProjection() {
         try {
             virtualDisplay?.release()
