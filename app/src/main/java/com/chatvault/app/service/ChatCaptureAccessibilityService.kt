@@ -36,6 +36,7 @@ class ChatCaptureAccessibilityService : AccessibilityService() {
     @Volatile
     private var lastScrollEventTime = 0L
     private var pendingScreenshotJob: kotlinx.coroutines.Job? = null
+    private var lastScreenshotFrameAt = 0L
     private var screenshotStorageWarned = false
 
     private val eventSignal = MutableSharedFlow<String>(extraBufferCapacity = 64)
@@ -92,9 +93,15 @@ class ChatCaptureAccessibilityService : AccessibilityService() {
         }
         CaptureState.setPausedOtherApp(false)
 
+        // Capture on settle, but never let continuous scrolling starve
+        // capture: if the last frame is old, grab one soon even mid-scroll
+        // so consecutive frames overlap instead of leaving gaps.
+        val sinceLastFrame = System.currentTimeMillis() - lastScreenshotFrameAt
+        val waitMs = if (sinceLastFrame > SCREENSHOT_MAX_GAP_MS) 120L else SCREENSHOT_SETTLE_MS
         pendingScreenshotJob?.cancel()
         pendingScreenshotJob = serviceScope.launch {
-            kotlinx.coroutines.delay(SCREENSHOT_SETTLE_MS)
+            kotlinx.coroutines.delay(waitMs)
+            lastScreenshotFrameAt = System.currentTimeMillis()
             captureOneScreenshotFrame()
         }
     }
@@ -382,7 +389,8 @@ class ChatCaptureAccessibilityService : AccessibilityService() {
     companion object {
         private const val THROTTLE_MS = 180L
         private const val MEDIA_SETTLE_MS = 400L
-        private const val SCREENSHOT_SETTLE_MS = 550L
+        private const val SCREENSHOT_SETTLE_MS = 350L
+        private const val SCREENSHOT_MAX_GAP_MS = 900L
 
         @Volatile
         var instance: ChatCaptureAccessibilityService? = null
