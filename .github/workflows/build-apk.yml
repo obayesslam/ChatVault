@@ -12,10 +12,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
       - name: Build debug APK
-        run: |
-          gradle wrapper --gradle-version 8.8 || true
-          ./gradlew assembleDebug --no-daemon
+        run: gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: ChatVault-debug-apk
