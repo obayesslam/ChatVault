@@ -186,6 +186,15 @@ fun SetupScreen(onBack: () -> Unit) {
                 }
             }
 
+            OutlinedButton(
+                onClick = { com.chatvault.app.util.CrashLogger.shareCrashLog(context) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Text("Export Crash Log")
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
         }
     }

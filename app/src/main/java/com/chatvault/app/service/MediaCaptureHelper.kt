@@ -44,36 +44,56 @@ object MediaCaptureHelper {
 
     fun isActive(): Boolean = mediaProjection != null
 
-    fun startProjection(context: Context, resultCode: Int, data: Intent) {
-        stopProjection()
-        val dm = context.resources.displayMetrics
-        screenWidth = dm.widthPixels
-        screenHeight = dm.heightPixels
-        screenDensity = dm.densityDpi
+    fun startProjection(context: Context, resultCode: Int, data: Intent): Boolean {
+        return try {
+            stopProjection()
+            val dm = context.resources.displayMetrics
+            screenWidth = dm.widthPixels
+            screenHeight = dm.heightPixels
+            screenDensity = dm.densityDpi
 
-        val thread = HandlerThread("ChatVaultMediaCapture").also { it.start() }
-        handlerThread = thread
-        val handler = Handler(thread.looper)
-        bgHandler = handler
+            val thread = HandlerThread("ChatVaultMediaCapture").also { it.start() }
+            handlerThread = thread
+            val handler = Handler(thread.looper)
+            bgHandler = handler
 
-        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        val projection = mgr.getMediaProjection(resultCode, data) ?: return
-        mediaProjection = projection
+            val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val projection = mgr.getMediaProjection(resultCode, data) ?: return false
+            mediaProjection = projection
 
-        val reader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
-        imageReader = reader
+            // Android 14+ (API 34+) requires registering a callback before createVirtualDisplay()
+            projection.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() {
+                    stopProjection()
+                    FloatingBubbleService.instance?.setMediaProjectionForeground(false)
+                }
+            }, handler)
 
-        virtualDisplay = projection.createVirtualDisplay(
-            "ChatVaultMediaFrame",
-            screenWidth,
-            screenHeight,
-            screenDensity,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            reader.surface,
-            null,
-            handler
-        )
-        savedHashes.clear()
+            val reader = ImageReader.newInstance(screenWidth, screenHeight, PixelFormat.RGBA_8888, 2)
+            imageReader = reader
+
+            virtualDisplay = projection.createVirtualDisplay(
+                "ChatVaultMediaFrame",
+                screenWidth,
+                screenHeight,
+                screenDensity,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.surface,
+                null,
+                handler
+            )
+            savedHashes.clear()
+            true
+        } catch (t: Throwable) {
+            com.chatvault.app.util.CrashLogger.log(
+                context,
+                "MediaCaptureHelper",
+                "startProjection failed",
+                t
+            )
+            stopProjection()
+            false
+        }
     }
 
     fun captureRegion(

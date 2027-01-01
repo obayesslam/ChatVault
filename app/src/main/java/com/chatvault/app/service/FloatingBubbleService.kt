@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -24,6 +25,7 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.chatvault.app.MainActivity
 import com.chatvault.app.R
+import com.chatvault.app.util.CrashLogger
 import com.chatvault.app.util.PermissionUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,12 +62,66 @@ class FloatingBubbleService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification(isCapturing = false, count = 0, appName = ""))
-        setupBubbleView()
-        CaptureState.setBubbleVisible(true)
-        observeCaptureState()
+        instance = this
+        try {
+            windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+            createNotificationChannel()
+            val notif = buildNotification(isCapturing = false, count = 0, appName = "")
+            startForegroundWithType(notif, includeMediaProjection = false)
+            setupBubbleView()
+            CaptureState.setBubbleVisible(true)
+            observeCaptureState()
+        } catch (t: Throwable) {
+            CrashLogger.log(this, "FloatingBubbleService", "Failed to start bubble service", t)
+            CaptureState.setBubbleVisible(false)
+            Toast.makeText(
+                this,
+                "Could not show bubble: ${t.message ?: t.javaClass.simpleName}",
+                Toast.LENGTH_LONG
+            ).show()
+            stopSelf()
+        }
+    }
+
+    /**
+     * On Android 14+ (API 34+), calling the 2-arg `startForeground(id, notif)` attempts
+     * to activate ALL declared `foregroundServiceType` flags — including `mediaProjection`,
+     * which throws SecurityException until the user grants screen-capture consent.
+     * Always start with `SPECIAL_USE` only, and add `MEDIA_PROJECTION` only after consent.
+     */
+    private fun startForegroundWithType(notification: Notification, includeMediaProjection: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val type = if (includeMediaProjection) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            }
+            startForeground(NOTIFICATION_ID, notification, type)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && includeMediaProjection) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    fun setMediaProjectionForeground(enabled: Boolean): Boolean {
+        return try {
+            val notif = buildNotification(
+                isCapturing = CaptureState.isCapturing.value,
+                count = CaptureState.messageCount.value,
+                appName = CaptureState.targetAppName.value
+            )
+            startForegroundWithType(notif, includeMediaProjection = enabled)
+            true
+        } catch (t: Throwable) {
+            CrashLogger.log(this, "FloatingBubbleService", "Failed to update FGS mediaProjection=$enabled", t)
+            false
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -86,6 +142,7 @@ class FloatingBubbleService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (instance === this) instance = null
         CaptureState.setBubbleVisible(false)
         MediaCaptureHelper.stopProjection()
         rootContainer?.let {
@@ -471,6 +528,10 @@ class FloatingBubbleService : Service() {
     }
 
     companion object {
+        @Volatile
+        var instance: FloatingBubbleService? = null
+            private set
+
         private const val CHANNEL_ID = "chatvault_bubble_channel"
         private const val NOTIFICATION_ID = 1001
         private const val ACTION_STOP_CAPTURE = "com.chatvault.app.ACTION_STOP_CAPTURE"
@@ -482,16 +543,29 @@ class FloatingBubbleService : Service() {
         private val COLOR_CLOSE_INK = Color.parseColor("#3D3931")
 
         fun start(context: Context) {
-            val intent = Intent(context, FloatingBubbleService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                val intent = Intent(context, FloatingBubbleService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (t: Throwable) {
+                CrashLogger.log(context, "FloatingBubbleService", "start() failed", t)
+                Toast.makeText(
+                    context,
+                    "Could not start bubble service: ${t.message ?: t.javaClass.simpleName}",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, FloatingBubbleService::class.java))
+            try {
+                context.stopService(Intent(context, FloatingBubbleService::class.java))
+            } catch (t: Throwable) {
+                CrashLogger.log(context, "FloatingBubbleService", "stop() failed", t)
+            }
         }
     }
 }
