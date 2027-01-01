@@ -5,6 +5,17 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+// The debug keystore is stored base64-encoded (debug.keystore.b64) so it can
+// live in git as text; decode it before signing so every build — local or
+// GitHub Actions — uses the SAME debug key and APKs install over each other.
+val debugKeystoreFile = file("debug.keystore")
+val debugKeystoreB64 = file("debug.keystore.b64")
+if (!debugKeystoreFile.exists() && debugKeystoreB64.exists()) {
+    debugKeystoreFile.writeBytes(
+        java.util.Base64.getMimeDecoder().decode(debugKeystoreB64.readText())
+    )
+}
+
 android {
     namespace = "com.chatvault.app"
     compileSdk = 35
@@ -19,9 +30,19 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
         }
         release {
             isMinifyEnabled = true
